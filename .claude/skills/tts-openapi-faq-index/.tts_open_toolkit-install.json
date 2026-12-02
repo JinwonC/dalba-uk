@@ -1,0 +1,11 @@
+{
+  "name": "tts-openapi-faq-index",
+  "source": {
+    "type": "bundled",
+    "name": "tts-openapi-faq-index"
+  },
+  "version": 1,
+  "tool": "tts_open_toolkit",
+  "installedAt": "2026-12-02T07:44:34.741Z",
+  "installedHash": "cd500acd9d8ebecabb342a06644cb0cd01cc5f9de72c6c18059ed620e894cd36"
+}
