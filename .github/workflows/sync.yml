@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "17 */3 * * *" # 3시간마다
   workflow_dispatch:
+    inputs:
+      entities:
+        description: "수집할 종류 (비우면 전부): orders returns finance affiliate_orders analytics"
+        required: false
+        default: ""
 
 concurrency:
   group: tts-sync
@@ -26,4 +31,5 @@ jobs:
           TTS_APP_SECRET: ${{ secrets.TTS_APP_SECRET }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        run: python -m tts sync
+          ENTITIES: ${{ inputs.entities }}
+        run: python -m tts sync $ENTITIES

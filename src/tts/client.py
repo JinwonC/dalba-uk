@@ -60,8 +60,13 @@ class TikTokShopClient:
             if resp.status_code in RETRY_STATUS and attempt < max_retries - 1:
                 time.sleep(2**attempt)
                 continue
-            resp.raise_for_status()
-            payload = resp.json()
+            try:
+                payload = resp.json()
+            except ValueError:
+                resp.raise_for_status()
+                raise
+            if not resp.ok and payload.get("code") in (None, 0):
+                resp.raise_for_status()
             if payload.get("code") != 0:
                 raise TikTokShopError(payload.get("code"), payload.get("message"), payload.get("request_id"))
             return payload.get("data") or {}
