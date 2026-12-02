@@ -1,7 +1,8 @@
 """CLI: python -m tts <command>
 
-  sync-orders           주문 증분 수집 -> BigQuery
-  authorize <auth_code> 최초 1회: 인증 코드를 토큰으로 교환해 Secret Manager에 저장
+  migrate               Supabase에 테이블/뷰 생성 (여러 번 실행해도 안전)
+  authorize <auth_code> 최초 1회: 인증 코드를 토큰으로 교환해 DB에 저장
+  sync-orders           주문 증분 수집 -> Supabase
 """
 
 from __future__ import annotations
@@ -9,27 +10,37 @@ from __future__ import annotations
 import logging
 import sys
 
-from .auth import TokenStore, exchange_auth_code
+from .auth import exchange_auth_code
 from .config import Config
+from .db import Database
 from .sync_orders import sync_orders
 
 
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    if not argv:
+    if not argv or argv[0] not in {"migrate", "authorize", "sync-orders"}:
         print(__doc__)
         return 1
     cfg = Config.from_env()
-    cmd = argv[0]
-    if cmd == "sync-orders":
-        sync_orders(cfg)
-    elif cmd == "authorize" and len(argv) == 2:
-        tokens = exchange_auth_code(cfg, argv[1])
-        TokenStore(cfg).save(tokens)
-        print(f"토큰 저장 완료: seller={tokens.get('seller_name')} region={tokens.get('seller_base_region')}")
-    else:
-        print(__doc__)
-        return 1
+    db = Database(cfg.database_url)
+    try:
+        cmd = argv[0]
+        if cmd == "migrate":
+            db.migrate()
+            print("마이그레이션 완료")
+        elif cmd == "authorize":
+            if len(argv) != 2:
+                print(__doc__)
+                return 1
+            db.migrate()
+            tokens = exchange_auth_code(cfg, argv[1])
+            db.save_tokens(cfg.app_key, tokens)
+            print(f"토큰 저장 완료: seller={tokens.get('seller_name')} region={tokens.get('seller_base_region')}")
+        elif cmd == "sync-orders":
+            db.migrate()
+            sync_orders(cfg, db)
+    finally:
+        db.close()
     return 0
 
 

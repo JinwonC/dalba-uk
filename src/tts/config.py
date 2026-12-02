@@ -15,10 +15,7 @@ def _require(name: str) -> str:
 class Config:
     app_key: str
     app_secret: str
-    gcp_project: str
-    bq_dataset: str
-    bq_location: str
-    token_secret_id: str
+    database_url: str
     backfill_days: int
 
     @classmethod
@@ -26,9 +23,6 @@ class Config:
         return cls(
             app_key=_require("TTS_APP_KEY"),
             app_secret=_require("TTS_APP_SECRET"),
-            gcp_project=_require("GCP_PROJECT"),
-            bq_dataset=os.environ.get("BQ_DATASET", "tiktok_shop_uk"),
-            bq_location=os.environ.get("BQ_LOCATION", "EU"),
-            token_secret_id=os.environ.get("TTS_TOKEN_SECRET", "tiktok-shop-uk-tokens"),
+            database_url=_require("DATABASE_URL"),
             backfill_days=int(os.environ.get("BACKFILL_DAYS", "90")),
         )

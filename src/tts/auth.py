@@ -1,38 +1,16 @@
-"""Access/refresh token handling.
-
-Tokens live in GCP Secret Manager as a JSON blob. Each refresh adds a new
-secret version, so the latest version is always the current token set.
-"""
+"""Access/refresh token handling. Tokens are stored in tiktok.auth_tokens."""
 
 from __future__ import annotations
 
-import json
 import time
 
 import requests
-from google.cloud import secretmanager
 
 from .config import Config
+from .db import Database
 
 AUTH_BASE = "https://auth.tiktok-shops.com"
 REFRESH_MARGIN_SECONDS = 24 * 3600  # refresh if access token expires within a day
-
-
-class TokenStore:
-    def __init__(self, cfg: Config):
-        self.cfg = cfg
-        self.client = secretmanager.SecretManagerServiceClient()
-        self.secret_path = f"projects/{cfg.gcp_project}/secrets/{cfg.token_secret_id}"
-
-    def load(self) -> dict:
-        resp = self.client.access_secret_version(name=f"{self.secret_path}/versions/latest")
-        return json.loads(resp.payload.data.decode())
-
-    def save(self, tokens: dict) -> None:
-        self.client.add_secret_version(
-            parent=self.secret_path,
-            payload={"data": json.dumps(tokens).encode()},
-        )
 
 
 def _token_request(path: str, params: dict) -> dict:
@@ -68,10 +46,11 @@ def refresh(cfg: Config, refresh_token: str) -> dict:
     )
 
 
-def get_access_token(cfg: Config, store: TokenStore | None = None) -> str:
-    store = store or TokenStore(cfg)
-    tokens = store.load()
+def get_access_token(cfg: Config, db: Database) -> str:
+    tokens = db.load_tokens(cfg.app_key)
+    if tokens is None:
+        raise RuntimeError("저장된 토큰이 없습니다. 먼저 `python -m tts authorize <auth_code>` 를 실행하세요.")
     if tokens["access_token_expire_in"] - time.time() < REFRESH_MARGIN_SECONDS:
         tokens = refresh(cfg, tokens["refresh_token"])
-        store.save(tokens)
+        db.save_tokens(cfg.app_key, tokens)
     return tokens["access_token"]
