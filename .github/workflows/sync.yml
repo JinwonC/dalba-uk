@@ -1,0 +1,32 @@
+name: TikTok Shop sync
+
+on:
+  schedule:
+    - cron: "17 */3 * * *" # 3시간마다
+  workflow_dispatch:
+
+concurrency:
+  group: tts-sync
+  cancel-in-progress: false
+
+jobs:
+  sync-orders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - name: Sync orders
+        env:
+          PYTHONPATH: src
+          TTS_APP_KEY: ${{ secrets.TTS_APP_KEY }}
+          TTS_APP_SECRET: ${{ secrets.TTS_APP_SECRET }}
+          GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+          BQ_DATASET: ${{ vars.BQ_DATASET || 'tiktok_shop_uk' }}
+          BQ_LOCATION: ${{ vars.BQ_LOCATION || 'EU' }}
+        run: python -m tts sync-orders
