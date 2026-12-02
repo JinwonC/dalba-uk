@@ -1,0 +1,29 @@
+name: TikTok Shop authorize (1회)
+
+on:
+  workflow_dispatch:
+    inputs:
+      auth_code:
+        description: "셀러 승인 후 리다이렉트 URL의 code 값"
+        required: true
+
+jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Exchange auth code for tokens
+        env:
+          PYTHONPATH: src
+          TTS_APP_KEY: ${{ secrets.TTS_APP_KEY }}
+          TTS_APP_SECRET: ${{ secrets.TTS_APP_SECRET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          AUTH_CODE: ${{ inputs.auth_code }}
+        run: |
+          echo "::add-mask::$AUTH_CODE"
+          python -m tts authorize "$AUTH_CODE"
