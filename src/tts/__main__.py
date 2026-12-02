@@ -2,7 +2,7 @@
 
   migrate                     Supabase에 테이블/뷰 생성 (여러 번 실행해도 안전)
   authorize <auth_code>       최초 1회: 인증 코드를 토큰으로 교환해 DB에 저장
-  sync [종류 ...]             데이터 증분 수집. 종류를 생략하면 전부.
+  sync [종류 ...]             데이터 증분 수집. 종류를 생략하면 기본 대상(제휴 주문 제외).
                               종류: orders returns finance affiliate_orders analytics
   sync-orders                 sync orders 와 같음 (예전 명령)
 """
@@ -16,7 +16,7 @@ from .auth import exchange_auth_code
 from .config import Config
 from .db import Database
 from .sync import run_sync
-from .syncers import SYNCERS
+from .syncers import DEFAULT_ENTITIES
 
 
 def main(argv: list[str]) -> int:
@@ -40,7 +40,7 @@ def main(argv: list[str]) -> int:
             db.save_tokens(cfg.app_key, tokens)
             print(f"토큰 저장 완료: seller={tokens.get('seller_name')} region={tokens.get('seller_base_region')}")
         else:
-            entities = ["orders"] if cmd == "sync-orders" else (argv[1:] or list(SYNCERS))
+            entities = ["orders"] if cmd == "sync-orders" else (argv[1:] or DEFAULT_ENTITIES)
             db.migrate()
             return 0 if run_sync(cfg, db, entities) else 2
     finally:

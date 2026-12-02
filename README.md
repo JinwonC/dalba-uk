@@ -25,6 +25,7 @@ TikTok Shop API ──(GitHub Actions, 3시간마다)──▶ Supabase  tiktok 
 - `returns_raw`: 반품·환불
 - `finance_statements` / `finance_transactions`: 정산서(일별) / 정산 거래 내역(주문별 매출·수수료·배송비·조정)
 - `affiliate_orders_raw`: 제휴(크리에이터) 주문과 커미션. 매일 1회 최근 30일 재수집
+  - ⚠️ 현재 앱에 제휴(Affiliate) 권한이 없어 기본 수집에서 제외됨 (`sync affiliate_orders`로 수동 실행)
 - `analytics_shop_daily` / `analytics_product_daily` / `analytics_sku_daily`: 셀러센터 성과 지표(일별)
 - `sync_state`: 샵별·데이터별 마지막 수집 시점
 - `auth_tokens`: TikTok access/refresh 토큰

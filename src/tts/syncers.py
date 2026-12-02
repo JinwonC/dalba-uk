@@ -294,3 +294,6 @@ SYNCERS: dict[str, Callable[[Ctx], None]] = {
     "affiliate_orders": sync_affiliate_orders,
     "analytics": sync_analytics,
 }
+
+# 기본 수집 대상. affiliate_orders 는 앱에 제휴(Affiliate) 권한이 생기면 추가.
+DEFAULT_ENTITIES = ["orders", "returns", "finance", "analytics"]
