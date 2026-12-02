@@ -1,8 +1,10 @@
 """CLI: python -m tts <command>
 
-  migrate               Supabase에 테이블/뷰 생성 (여러 번 실행해도 안전)
-  authorize <auth_code> 최초 1회: 인증 코드를 토큰으로 교환해 DB에 저장
-  sync-orders           주문 증분 수집 -> Supabase
+  migrate                     Supabase에 테이블/뷰 생성 (여러 번 실행해도 안전)
+  authorize <auth_code>       최초 1회: 인증 코드를 토큰으로 교환해 DB에 저장
+  sync [종류 ...]             데이터 증분 수집. 종류를 생략하면 전부.
+                              종류: orders returns finance affiliate_orders analytics
+  sync-orders                 sync orders 와 같음 (예전 명령)
 """
 
 from __future__ import annotations
@@ -13,12 +15,13 @@ import sys
 from .auth import exchange_auth_code
 from .config import Config
 from .db import Database
-from .sync_orders import sync_orders
+from .sync import run_sync
+from .syncers import SYNCERS
 
 
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    if not argv or argv[0] not in {"migrate", "authorize", "sync-orders"}:
+    if not argv or argv[0] not in {"migrate", "authorize", "sync", "sync-orders"}:
         print(__doc__)
         return 1
     cfg = Config.from_env()
@@ -36,9 +39,10 @@ def main(argv: list[str]) -> int:
             tokens = exchange_auth_code(cfg, argv[1])
             db.save_tokens(cfg.app_key, tokens)
             print(f"토큰 저장 완료: seller={tokens.get('seller_name')} region={tokens.get('seller_base_region')}")
-        elif cmd == "sync-orders":
+        else:
+            entities = ["orders"] if cmd == "sync-orders" else (argv[1:] or list(SYNCERS))
             db.migrate()
-            sync_orders(cfg, db)
+            return 0 if run_sync(cfg, db, entities) else 2
     finally:
         db.close()
     return 0

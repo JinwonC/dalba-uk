@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
+
+BASE_COLUMNS = ["id", "shop_id", "create_time", "update_time", "payload"]
 
 
 class Database:
@@ -58,35 +60,69 @@ class Database:
 
     # ---- upsert ----------------------------------------------------------
 
-    def upsert_raw(self, table: str, shop_id: str, records: list[dict]) -> int:
-        if table not in {"orders_raw"}:
-            raise ValueError(f"unknown table {table}")
-        if not records:
+    def upsert(self, table: str, rows: list[dict], only_if_newer: bool = True) -> int:
+        """Upsert rows into tiktok.<table> by id.
+
+        Each row needs the BASE_COLUMNS (payload as a dict); any extra keys are
+        written to same-named columns. With only_if_newer, an existing row is
+        kept when the incoming update_time is older (stale page / overlap).
+        """
+        if not rows:
             return 0
-        rows = [
-            (str(r["id"]), shop_id, _ts(r.get("create_time")), _ts(r.get("update_time")), Jsonb(r))
-            for r in records
-        ]
+        cols = BASE_COLUMNS + sorted(k for k in rows[0] if k not in BASE_COLUMNS)
+        tbl = sql.Identifier("tiktok", table)
+        updates = [sql.SQL("{c} = excluded.{c}").format(c=sql.Identifier(c)) for c in cols if c != "id"]
+        updates.append(sql.SQL("ingested_at = now()"))
+        cond = sql.SQL("")
+        if only_if_newer:
+            cond = sql.SQL(" WHERE {t}.update_time IS NULL OR excluded.update_time >= {t}.update_time").format(t=tbl)
+        query = sql.SQL(
+            "INSERT INTO {t} ({cols}, ingested_at) VALUES ({vals}, now()) ON CONFLICT (id) DO UPDATE SET {upd}{cond}"
+        ).format(
+            t=tbl,
+            cols=sql.SQL(", ").join(map(sql.Identifier, cols)),
+            vals=sql.SQL(", ").join(sql.Placeholder() * len(cols)),
+            upd=sql.SQL(", ").join(updates),
+            cond=cond,
+        )
+        values = [tuple(Jsonb(r[c]) if c == "payload" else r.get(c) for c in cols) for r in rows]
         with self.conn.transaction(), self.conn.cursor() as cur:
-            cur.executemany(
-                f"""
-                INSERT INTO tiktok.{table} (id, shop_id, create_time, update_time, ingested_at, payload)
-                VALUES (%s, %s, %s, %s, now(), %s)
-                ON CONFLICT (id) DO UPDATE SET
-                  shop_id = excluded.shop_id,
-                  create_time = excluded.create_time,
-                  update_time = excluded.update_time,
-                  ingested_at = now(),
-                  payload = excluded.payload
-                WHERE tiktok.{table}.update_time IS NULL
-                   OR excluded.update_time >= tiktok.{table}.update_time
-                """,
-                rows,
-            )
+            cur.executemany(query, values)
         return len(rows)
 
+    def upsert_raw(self, table: str, shop_id: str, records: list[dict]) -> int:
+        """Records with id/create_time/update_time (unix seconds) at the top level."""
+        return self.upsert(
+            table,
+            [
+                {
+                    "id": str(r["id"]),
+                    "shop_id": shop_id,
+                    "create_time": ts(r.get("create_time")),
+                    "update_time": ts(r.get("update_time")),
+                    "payload": r,
+                }
+                for r in records
+            ],
+        )
 
-def _ts(epoch: int | None) -> datetime | None:
-    if epoch is None:
+    # ---- finance helpers -------------------------------------------------
+
+    def statements_missing_transactions(self, shop_id: str) -> list[str]:
+        rows = self.conn.execute(
+            """
+            SELECT id FROM tiktok.finance_statements
+            WHERE shop_id = %s AND txn_synced_at IS NULL ORDER BY create_time
+            """,
+            (shop_id,),
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def mark_transactions_synced(self, statement_id: str) -> None:
+        self.conn.execute("UPDATE tiktok.finance_statements SET txn_synced_at = now() WHERE id = %s", (statement_id,))
+
+
+def ts(epoch: int | str | None) -> datetime | None:
+    if epoch in (None, "", 0):
         return None
     return datetime.fromtimestamp(int(epoch), tz=timezone.utc)

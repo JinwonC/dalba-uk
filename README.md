@@ -15,12 +15,17 @@ TikTok Shop API ──(GitHub Actions, 3시간마다)──▶ Supabase  tiktok 
 | `src/tts/client.py` | API 클라이언트 (재시도, 페이지 넘김) |
 | `src/tts/auth.py` | 토큰 발급·자동 갱신 |
 | `src/tts/db.py` | Supabase 연결, upsert, 수집 시점 기록 |
-| `src/tts/sync_orders.py` | 주문 증분 수집 (`update_time` 기준) |
+| `src/tts/syncers.py` | 데이터 종류별 증분 수집 (주문·반품·정산·제휴 주문·Analytics) |
+| `src/tts/sync.py` | 샵별로 수집 실행, 한 종류가 실패해도 나머지는 계속 |
 | `supabase/migrations/` | 테이블·뷰 정의 SQL |
 
 `tiktok` 스키마의 테이블 (public이 아니라서 Supabase REST API로 외부에 노출되지 않음, RLS도 켜 둠)
 - `orders_raw`: 주문 1건 = 1행, 원본 전체는 `payload`(jsonb). 상태가 바뀌면 같은 행이 갱신됩니다.
 - `v_order_lines`: 주문 상품 단위로 펼친 분석용 뷰
+- `returns_raw`: 반품·환불
+- `finance_statements` / `finance_transactions`: 정산서(일별) / 정산 거래 내역(주문별 매출·수수료·배송비·조정)
+- `affiliate_orders_raw`: 제휴(크리에이터) 주문과 커미션. 매일 1회 최근 30일 재수집
+- `analytics_shop_daily` / `analytics_product_daily` / `analytics_sku_daily`: 셀러센터 성과 지표(일별)
 - `sync_state`: 샵별·데이터별 마지막 수집 시점
 - `auth_tokens`: TikTok access/refresh 토큰
 
@@ -43,11 +48,14 @@ TikTok Shop API ──(GitHub Actions, 3시간마다)──▶ Supabase  tiktok 
 pip install -r requirements.txt
 cp .env.example .env   # 값 채우기
 set -a; source .env; set +a
-PYTHONPATH=src python -m tts sync-orders
+PYTHONPATH=src python -m tts sync              # 전부
+PYTHONPATH=src python -m tts sync finance      # 특정 종류만
 ```
 
 테스트: `pytest` (DB 테스트는 `TEST_DATABASE_URL`에 빈 Postgres를 지정했을 때만 실행. 실행 시 `tiktok` 스키마를 지우고 다시 만드니 운영 DB에 쓰지 마세요)
 
+주문은 첫 실행 시 최근 `BACKFILL_DAYS`(90)일, 나머지는 `START_DATE`(2026-11-01)부터 가져옵니다.
+
 ## 다음 단계
-- 상품/재고, 정산(statements), 반품, 제휴 크리에이터 성과 수집 추가
+- 상품/재고, 영상·LIVE 성과 수집 추가
 - 구글 시트로 일별 요약 내보내기

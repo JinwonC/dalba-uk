@@ -73,22 +73,35 @@ class TikTokShopClient:
         data = self.request("GET", "/authorization/202309/shops", shop_scoped=False)
         return data.get("shops", [])
 
-    def search_orders(self, update_time_ge: int, update_time_lt: int, page_size: int = 100) -> Iterator[dict]:
-        """Yield every order updated in [update_time_ge, update_time_lt)."""
+    def paginate(
+        self,
+        method: str,
+        path: str,
+        list_key: str,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        on_page: Any = None,
+    ) -> Iterator[dict]:
+        """Follow next_page_token and yield every item under data[list_key].
+
+        on_page, if given, is called with each page's full `data` dict.
+        """
         page_token: str | None = None
         while True:
-            data = self.request(
-                "POST",
-                "/order/202309/orders/search",
-                params={
-                    "page_size": page_size,
-                    "page_token": page_token,
-                    "sort_field": "update_time",
-                    "sort_order": "ASC",
-                },
-                body={"update_time_ge": update_time_ge, "update_time_lt": update_time_lt},
-            )
-            yield from data.get("orders", [])
+            data = self.request(method, path, params={**(params or {}), "page_token": page_token}, body=body)
+            if on_page:
+                on_page(data)
+            yield from data.get(list_key) or []
             page_token = data.get("next_page_token")
             if not page_token:
                 break
+
+    def search_orders(self, update_time_ge: int, update_time_lt: int, page_size: int = 100) -> Iterator[dict]:
+        """Yield every order updated in [update_time_ge, update_time_lt)."""
+        return self.paginate(
+            "POST",
+            "/order/202309/orders/search",
+            "orders",
+            params={"page_size": page_size, "sort_field": "update_time", "sort_order": "ASC"},
+            body={"update_time_ge": update_time_ge, "update_time_lt": update_time_lt},
+        )
