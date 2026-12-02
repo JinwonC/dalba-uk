@@ -24,4 +24,5 @@ jobs:
           TTS_APP_KEY: ${{ secrets.TTS_APP_KEY }}
           TTS_APP_SECRET: ${{ secrets.TTS_APP_SECRET }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: python -m tts sync-orders

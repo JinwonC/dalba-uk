@@ -34,7 +34,7 @@ TikTok Shop API ──(GitHub Actions, 3시간마다)──▶ Supabase  tiktok 
    PYTHONPATH=src python -m tts authorize <auth_code>
    ```
    테이블 생성도 이때 자동으로 됩니다. 이후 토큰은 실행할 때마다 자동 갱신됩니다.
-4. **GitHub Secrets**: `TTS_APP_KEY`, `TTS_APP_SECRET`, `DATABASE_URL`
+4. **GitHub Secrets**: `TTS_APP_KEY`, `TTS_APP_SECRET`, `DATABASE_URL`(Supabase에서 복사한 주소 그대로), `DB_PASSWORD`(DB 비밀번호)
 5. Actions → *TikTok Shop sync* → **Run workflow**로 첫 실행 (기본 최근 90일 백필)
 
 ## 로컬 실행
