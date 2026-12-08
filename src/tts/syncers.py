@@ -308,6 +308,11 @@ def sync_analytics_content(ctx: Ctx) -> None:
     start = (cursor.date() - timedelta(days=VIDEO_RECHECK_DAYS)) if cursor else ctx.cfg.start_date
     detail_from = (cursor.date() - timedelta(days=ANALYTICS_RECHECK_DAYS)) if cursor else ctx.cfg.start_date
 
+    # Days already collected but not yet in the dashboard tables: publish them first,
+    # so the site has data before the (slow) API loop below finishes.
+    for day in ctx.db.unpublished_video_days(ctx.shop_id):
+        log.info("  [analytics_content] %s: 대시보드 테이블 반영 (영상 %d)", day, ctx.db.publish_videos(ctx.shop_id, day))
+
     for d in _dates(start, last_day + timedelta(days=1)):
         day = {"start_date_ge": d.isoformat(), "end_date_lt": (d + timedelta(days=1)).isoformat(), "currency": "LOCAL"}
 
@@ -350,10 +355,6 @@ def sync_analytics_content(ctx: Ctx) -> None:
             )
         ctx.db.publish_videos(ctx.shop_id, d)
         log.info("  [analytics_content] %s: 영상 %d, 상품 상세 %d", d, n_videos, n_products)
-
-    # Days collected before the dashboard tables existed.
-    for day in ctx.db.unpublished_video_days(ctx.shop_id):
-        log.info("  [analytics_content] %s: 대시보드 테이블 반영 (영상 %d)", day, ctx.db.publish_videos(ctx.shop_id, day))
 
 
 SYNCERS: dict[str, Callable[[Ctx], None]] = {
