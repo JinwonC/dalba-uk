@@ -37,9 +37,14 @@ class D1Executor:
 
     def __init__(self, account_id: str, api_token: str, database_name: str, location_hint: str = "weur"):
         self.session = requests.Session()
-        self.session.headers["Authorization"] = f"Bearer {api_token}"
-        self.account_url = f"{self.API}/accounts/{account_id}/d1/database"
-        self.database_id = self._ensure_database(database_name, location_hint)
+        self.session.headers["Authorization"] = f"Bearer {api_token.strip()}"
+        self.account_url = f"{self.API}/accounts/{account_id.strip()}/d1/database"
+        try:
+            self.database_id = self._ensure_database(database_name, location_hint)
+        except RuntimeError as e:
+            if " 401" in str(e) or " 403" in str(e):
+                raise RuntimeError(f"{e}\nCloudflare 인증 진단:\n{self.diagnose()}") from e
+            raise
         self.query_url = f"{self.account_url}/{self.database_id}/query"
 
     def _call(self, method: str, url: str, **kw) -> Any:
@@ -53,6 +58,24 @@ class D1Executor:
                 raise RuntimeError(f"D1 API 오류 {resp.status_code}: {body.get('errors') or resp.text[:500]}")
             return body["result"]
         raise RuntimeError("unreachable")
+
+    def diagnose(self) -> str:
+        """Explain a credential problem without printing the token."""
+        lines = []
+        for label, url in [
+            ("계정 토큰(Account API token)", f"{self.account_url.rsplit('/d1/', 1)[0]}/tokens/verify"),
+            ("사용자 토큰(User API token)", f"{self.API}/user/tokens/verify"),
+        ]:
+            try:
+                r = self.session.get(url, timeout=30)
+                b = r.json()
+                status = (b.get("result") or {}).get("status")
+                lines.append(f"- {label} 확인: HTTP {r.status_code}, status={status}, errors={b.get('errors')}")
+            except Exception as e:  # noqa: BLE001
+                lines.append(f"- {label} 확인 실패: {e}")
+        token = self.session.headers["Authorization"][7:]
+        lines.append(f"- 토큰 길이 {len(token)}자, 앞뒤 공백 {'있음' if token != token.strip() else '없음'}")
+        return "\n".join(lines)
 
     def _ensure_database(self, name: str, location_hint: str) -> str:
         for db in self._call("GET", self.account_url, params={"name": name}) or []:
