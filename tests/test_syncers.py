@@ -159,3 +159,28 @@ def test_analytics_content_rereads_7_days_of_videos_but_3_of_detail(ctx):
     assert min(video_days) == "2026-10-27" and max(video_days) == "2026-11-03"
     assert detail_days == {"2026-11-01", "2026-11-02", "2026-11-03"}  # 10-31 has no products
     assert ctx.db.get_cursor("shop1", "analytics_content").date().isoformat() == "2026-11-03"
+
+
+def test_videos_published_to_dashboard_tables(ctx):
+    sync_analytics(ctx)
+    sync_analytics_content(ctx)
+    assert q(ctx, "select date, video_id, gmv, views, sku_orders, units_sold from video_daily order by date") == [
+        (f"2026-11-0{i}", "V1", 20.0, 100, 0, 0) for i in (1, 2, 3)
+    ]
+    assert q(ctx, "select video_id, username from videos") == [("V1", "creator_a")]
+    assert q(ctx, "select product_id, name from products order by 1") == [("P1", "Mist"), ("P2", "Cream")]
+    assert q(ctx, "select video_id, product_id from video_products order by 2") == [("V1", "P1"), ("V1", "P2")]
+    assert q(ctx, "select date, videos from sync_log order by 1") == [(f"2026-11-0{i}", 1) for i in (1, 2, 3)]
+
+
+def test_days_collected_before_dashboard_tables_are_backfilled(ctx):
+    sync_analytics(ctx)
+    sync_analytics_content(ctx)
+    ctx.db.x.execute("delete from sync_log")
+    ctx.db.x.execute("delete from video_daily")
+    ctx.db.x.execute("insert into analytics_video_daily (id, shop_id, ingested_at, payload, date, video_id, username) "
+                     "values ('2026-10-01:V9', 'shop1', 'x', '{\"views\": 7}', '2026-10-01', 'V9', 'old')")
+    assert ctx.db.unpublished_video_days("shop1")[0] == "2026-10-01"
+    sync_analytics_content(ctx)
+    assert q(ctx, "select views from video_daily where date='2026-10-01'") == [(7,)]
+    assert ctx.db.unpublished_video_days("shop1") == []

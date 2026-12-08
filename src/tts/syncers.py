@@ -348,7 +348,12 @@ def sync_analytics_content(ctx: Ctx) -> None:
             ctx.db.set_cursor(
                 ctx.shop_id, "analytics_content", datetime.combine(d, datetime.min.time(), tzinfo=timezone.utc)
             )
+        ctx.db.publish_videos(ctx.shop_id, d)
         log.info("  [analytics_content] %s: 영상 %d, 상품 상세 %d", d, n_videos, n_products)
+
+    # Days collected before the dashboard tables existed.
+    for day in ctx.db.unpublished_video_days(ctx.shop_id):
+        log.info("  [analytics_content] %s: 대시보드 테이블 반영 (영상 %d)", day, ctx.db.publish_videos(ctx.shop_id, day))
 
 
 SYNCERS: dict[str, Callable[[Ctx], None]] = {

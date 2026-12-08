@@ -252,6 +252,76 @@ class Database:
         )
         return [r["product_id"] for r in rows]
 
+    def unpublished_video_days(self, shop_id: str) -> list[str]:
+        """Days that have raw video rows but were never published to the dashboard tables."""
+        rows = self.x.execute(
+            "SELECT DISTINCT date FROM analytics_video_daily "
+            "WHERE shop_id = ? AND date NOT IN (SELECT date FROM sync_log) ORDER BY date",
+            [shop_id],
+        )
+        return [r["date"] for r in rows]
+
+    def publish_videos(self, shop_id: str, day: date | str) -> int:
+        """Copy one day of analytics_video_daily into the dashboard tables
+        (videos, video_daily, products, video_products, sync_log).
+
+        Only rows whose values changed are written, so re-publishing a day is cheap.
+        """
+        d = fmt(day)
+        src = "FROM analytics_video_daily a WHERE a.shop_id = ?1 AND a.date = ?2"
+        now = int(datetime.now(timezone.utc).timestamp())
+        self.x.execute(
+            f"""INSERT INTO video_daily (date, video_id, gmv, views, sku_orders, units_sold, ctr)
+            SELECT a.date, a.video_id,
+                   ROUND(COALESCE(CAST(json_extract(a.payload, '$.gmv.amount') AS REAL), 0), 2),
+                   CAST(COALESCE(json_extract(a.payload, '$.views'), 0) AS INTEGER),
+                   CAST(COALESCE(json_extract(a.payload, '$.sku_orders'), 0) AS INTEGER),
+                   CAST(COALESCE(json_extract(a.payload, '$.units_sold'), json_extract(a.payload, '$.items_sold'), 0) AS INTEGER),
+                   COALESCE(CAST(json_extract(a.payload, '$.click_through_rate') AS REAL), 0)
+            {src}
+            ON CONFLICT(date, video_id) DO UPDATE SET gmv = excluded.gmv, views = excluded.views,
+              sku_orders = excluded.sku_orders, units_sold = excluded.units_sold, ctr = excluded.ctr
+            WHERE video_daily.gmv IS NOT excluded.gmv OR video_daily.views IS NOT excluded.views
+              OR video_daily.sku_orders IS NOT excluded.sku_orders
+              OR video_daily.units_sold IS NOT excluded.units_sold OR video_daily.ctr IS NOT excluded.ctr""",
+            [shop_id, d],
+        )
+        self.x.execute(
+            f"""INSERT INTO videos (video_id, title, username, post_time, updated_at)
+            SELECT a.video_id, COALESCE(json_extract(a.payload, '$.title'), ''), COALESCE(a.username, ''),
+                   COALESCE(json_extract(a.payload, '$.video_post_time'), ''), ?3
+            {src}
+            ON CONFLICT(video_id) DO UPDATE SET
+              title = COALESCE(NULLIF(excluded.title, ''), videos.title),
+              username = COALESCE(NULLIF(excluded.username, ''), videos.username),
+              post_time = COALESCE(NULLIF(excluded.post_time, ''), videos.post_time),
+              updated_at = excluded.updated_at
+            WHERE (excluded.title <> '' AND excluded.title IS NOT videos.title)
+              OR (excluded.username <> '' AND excluded.username IS NOT videos.username)
+              OR (excluded.post_time <> '' AND excluded.post_time IS NOT videos.post_time)""",
+            [shop_id, d, now],
+        )
+        self.x.execute(
+            """INSERT OR IGNORE INTO video_products (video_id, product_id)
+            SELECT a.video_id, CAST(json_extract(p.value, '$.id') AS TEXT)
+            FROM analytics_video_daily a, json_each(a.payload, '$.products') p
+            WHERE a.shop_id = ?1 AND a.date = ?2 AND json_extract(p.value, '$.id') IS NOT NULL""",
+            [shop_id, d],
+        )
+        self.x.execute(
+            """INSERT INTO products (product_id, name)
+            SELECT CAST(json_extract(p.value, '$.id') AS TEXT), MAX(json_extract(p.value, '$.name'))
+            FROM analytics_video_daily a, json_each(a.payload, '$.products') p
+            WHERE a.shop_id = ?1 AND a.date = ?2 AND json_extract(p.value, '$.id') IS NOT NULL
+              AND COALESCE(json_extract(p.value, '$.name'), '') <> ''
+            GROUP BY 1
+            ON CONFLICT(product_id) DO UPDATE SET name = excluded.name WHERE products.name IS NOT excluded.name""",
+            [shop_id, d],
+        )
+        n = self.x.execute(f"SELECT COUNT(*) AS n {src}", [shop_id, d])[0]["n"]
+        self.x.execute("INSERT OR REPLACE INTO sync_log (date, videos, synced_at) VALUES (?, ?, ?)", [d, n, now])
+        return n
+
     def mark_transactions_synced(self, statement_id: str) -> None:
         self.x.execute("UPDATE finance_statements SET txn_synced_at = ? WHERE id = ?", [_now(), statement_id])
 
