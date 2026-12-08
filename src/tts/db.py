@@ -245,6 +245,13 @@ class Database:
         )
         return [r["id"] for r in rows]
 
+    def product_ids_for_date(self, shop_id: str, day: date) -> list[str]:
+        rows = self.x.execute(
+            "SELECT DISTINCT product_id FROM analytics_product_daily WHERE shop_id = ? AND date = ? ORDER BY product_id",
+            [shop_id, day.isoformat()],
+        )
+        return [r["product_id"] for r in rows]
+
     def mark_transactions_synced(self, statement_id: str) -> None:
         self.x.execute("UPDATE finance_statements SET txn_synced_at = ? WHERE id = ?", [_now(), statement_id])
 

@@ -287,13 +287,73 @@ def sync_analytics(ctx: Ctx) -> None:
         log.info("  [analytics] %s: 상품 %d, SKU %d", d, np_, ns)
 
 
+VIDEO_ACCOUNT_TYPES = ["AFFILIATE_ACCOUNTS", "OFFICIAL_ACCOUNTS", "MARKETING_ACCOUNTS"]
+
+
+def sync_analytics_content(ctx: Ctx) -> None:
+    """Per day: videos by account type (incl. creator/affiliate videos) and, for every
+    product that appears in analytics_product_daily, its top creators & top contents.
+
+    Runs after `analytics`, and only up to the last day `analytics` has covered.
+    """
+    analytics_cursor = ctx.db.get_cursor(ctx.shop_id, "analytics")
+    if analytics_cursor is None:
+        log.info("  [analytics_content] analytics 가 아직 수집되지 않아 건너뜀")
+        return
+    last_day = analytics_cursor.date()
+    cursor = ctx.db.get_cursor(ctx.shop_id, "analytics_content")
+    start = (cursor.date() - timedelta(days=ANALYTICS_RECHECK_DAYS)) if cursor else ctx.cfg.start_date
+
+    for d in _dates(start, last_day + timedelta(days=1)):
+        day = {"start_date_ge": d.isoformat(), "end_date_lt": (d + timedelta(days=1)).isoformat(), "currency": "LOCAL"}
+
+        n_videos = 0
+        for account_type in VIDEO_ACCOUNT_TYPES:
+            videos = ctx.client.paginate(
+                "GET", "/analytics/202509/shop_videos/performance", "videos",
+                params={**day, "page_size": 100, "account_type": account_type},
+            )
+            n_videos += _batched_upsert(
+                ctx.db, "analytics_video_daily",
+                (
+                    {
+                        "id": f"{d}:{v['id']}", "shop_id": ctx.shop_id, "create_time": None, "update_time": ctx.now,
+                        "payload": v, "date": d, "video_id": str(v["id"]),
+                        "account_type": account_type, "username": v.get("username"),
+                    }
+                    for v in videos
+                ),
+                only_if_newer=False,
+            )
+
+        rows = []
+        for pid in ctx.db.product_ids_for_date(ctx.shop_id, d):
+            data = ctx.client.request(
+                "GET", f"/analytics/202509/shop_products/{pid}/performance",
+                params={**day, "granularity": "ALL"},
+            )
+            rows.append(
+                {
+                    "id": f"{d}:{pid}", "shop_id": ctx.shop_id, "create_time": None, "update_time": ctx.now,
+                    "payload": data.get("performance") or {}, "date": d, "product_id": pid,
+                }
+            )
+        n_products = ctx.db.upsert("analytics_product_detail_daily", rows, only_if_newer=False)
+
+        ctx.db.set_cursor(
+            ctx.shop_id, "analytics_content", datetime.combine(d, datetime.min.time(), tzinfo=timezone.utc)
+        )
+        log.info("  [analytics_content] %s: 영상 %d, 상품 상세 %d", d, n_videos, n_products)
+
+
 SYNCERS: dict[str, Callable[[Ctx], None]] = {
     "orders": sync_orders,
     "returns": sync_returns,
     "finance": sync_finance,
     "affiliate_orders": sync_affiliate_orders,
     "analytics": sync_analytics,
+    "analytics_content": sync_analytics_content,
 }
 
 # 기본 수집 대상. affiliate_orders 는 앱에 제휴(Affiliate) 권한이 생기면 추가.
-DEFAULT_ENTITIES = ["orders", "returns", "finance", "analytics"]
+DEFAULT_ENTITIES = ["orders", "returns", "finance", "analytics", "analytics_content"]

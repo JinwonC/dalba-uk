@@ -3,7 +3,7 @@
   migrate                     Cloudflare D1에 테이블/뷰 생성 (여러 번 실행해도 안전)
   authorize <auth_code>       최초 1회: 인증 코드를 토큰으로 교환해 DB에 저장
   sync [종류 ...]             데이터 증분 수집. 종류를 생략하면 기본 대상(제휴 주문 제외).
-                              종류: orders returns finance affiliate_orders analytics
+                              종류: orders returns finance affiliate_orders analytics analytics_content
   sync-orders                 sync orders 와 같음 (예전 명령)
 """
 

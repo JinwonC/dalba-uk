@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       entities:
-        description: "수집할 종류 (비우면 기본: orders returns finance analytics). 제휴 주문은 affiliate_orders"
+        description: "수집할 종류 (비우면 기본: orders returns finance analytics analytics_content). 제휴 주문은 affiliate_orders"
         required: false
         default: ""
 
@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: Sync (orders, returns, finance, analytics)
+      - name: Sync (orders, returns, finance, analytics, analytics_content)
         env:
           PYTHONPATH: src
           TTS_APP_KEY: ${{ secrets.TTS_APP_KEY }}

@@ -6,7 +6,14 @@ import pytest
 
 from tts.config import Config
 from tts.db import Database, SqliteExecutor
-from tts.syncers import Ctx, sync_affiliate_orders, sync_analytics, sync_finance, sync_returns
+from tts.syncers import (
+    Ctx,
+    sync_affiliate_orders,
+    sync_analytics,
+    sync_analytics_content,
+    sync_finance,
+    sync_returns,
+)
 
 NOW = datetime(2026, 11, 5, 12, tzinfo=timezone.utc)
 CFG = Config("k", "s", "acct", "tok", "db", 90, date(2026, 11, 1))
@@ -30,6 +37,12 @@ class FakeClient:
 
     def request(self, method, path, params=None, body=None):
         self.calls.append((path, params, body))
+        if path.startswith("/analytics/202509/shop_products/") and path.endswith("/performance"):
+            pid = path.split("/")[4]
+            return {"performance": {
+                "top_creators": [{"creator_name": f"creator_{pid}", "creator_open_id": "oc1", "gmv": {"amount": "9.5"}, "items_sold": 2}],
+                "top_contents": [{"type": "VIDEO", "contents": [{"content_id": "V1", "gmv": {"amount": "9.5"}, "items_sold": 2}]}],
+            }}
         assert path == "/analytics/202509/shop/performance"
         start = date.fromisoformat(params["start_date_ge"])
         end = date.fromisoformat(params["end_date_lt"])
@@ -58,6 +71,11 @@ class FakeClient:
             return [[]]
         if path.endswith("shop_products/performance"):
             return [[{"id": "P1", "overall_performance": {}}], [{"id": "P2", "overall_performance": {}}]]
+        if path.endswith("shop_videos/performance"):
+            if params["account_type"] != "AFFILIATE_ACCOUNTS":
+                return [[]]
+            return [[{"id": "V1", "username": "creator_a", "views": 100, "gmv": {"amount": "20"},
+                      "products": [{"id": "P1", "name": "Mist"}, {"id": "P2", "name": "Cream"}]}]]
         if path.endswith("shop_skus/performance"):
             return [[{"id": 11, "product_id": 1, "units_sold": 3}]]
         raise AssertionError(path)
@@ -107,4 +125,25 @@ def test_analytics_daily(ctx):
     assert q(ctx, "select count(*), max(date) from analytics_product_daily") == [(6, "2026-11-03")]
     assert q(ctx, "select id, product_id, sku_id from analytics_sku_daily order by id limit 1") == [
         ("2026-11-01:11", "1", "11")
+    ]
+
+
+def test_analytics_content_videos_and_product_creators(ctx):
+    sync_analytics_content(ctx)  # analytics not run yet -> skipped
+    assert q(ctx, "select count(*) from analytics_video_daily") == [(0,)]
+    sync_analytics(ctx)
+    sync_analytics_content(ctx)
+    # 11-01..11-03 (analytics cursor), 1 affiliate video per day
+    assert q(ctx, "select count(*), min(date), max(date) from analytics_video_daily") == [(3, "2026-11-01", "2026-11-03")]
+    assert q(ctx, "select username, product_id, product_name, video_gmv from v_video_products "
+                  "where date='2026-11-01' order by product_id") == [
+        ("creator_a", "P1", "Mist", 20.0), ("creator_a", "P2", "Cream", 20.0)
+    ]
+    # product detail for each product in analytics_product_daily (P1, P2) per day
+    assert q(ctx, "select count(*) from analytics_product_detail_daily") == [(6,)]
+    assert q(ctx, "select creator_name, gmv from v_product_top_creators where date='2026-11-01' and product_id='P1'") == [
+        ("creator_P1", 9.5)
+    ]
+    assert q(ctx, "select content_type, content_id from v_product_top_contents where date='2026-11-01' and product_id='P2'") == [
+        ("VIDEO", "V1")
     ]

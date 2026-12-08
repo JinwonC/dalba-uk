@@ -27,6 +27,9 @@ TikTok Shop API ──(GitHub Actions, 3시간마다)──▶ Cloudflare D1 `ti
 - `affiliate_orders_raw`: 제휴(크리에이터) 주문과 커미션. 매일 1회 최근 30일 재수집
   - ⚠️ 현재 앱에 제휴(Affiliate) 권한이 없어 기본 수집에서 제외됨 (`sync affiliate_orders`로 수동 실행)
 - `analytics_shop_daily` / `analytics_product_daily` / `analytics_sku_daily`: 셀러센터 성과 지표(일별)
+- `analytics_video_daily`: 영상 일별 성과 (`account_type`: AFFILIATE_ACCOUNTS=크리에이터 영상, OFFICIAL/MARKETING=자사 계정)
+- `analytics_product_detail_daily`: 상품별 일별 상위 크리에이터·상위 콘텐츠·별점
+  - 뷰 `v_video_products`(영상×상품), `v_product_top_creators`, `v_product_top_contents`
 - `sync_state`: 샵별·데이터별 마지막 수집 시점
 - `auth_tokens`: TikTok access/refresh 토큰
 
