@@ -287,6 +287,7 @@ def sync_analytics(ctx: Ctx) -> None:
         log.info("  [analytics] %s: 상품 %d, SKU %d", d, np_, ns)
 
 
+VIDEO_RECHECK_DAYS = 7
 VIDEO_ACCOUNT_TYPES = ["AFFILIATE_ACCOUNTS", "OFFICIAL_ACCOUNTS", "MARKETING_ACCOUNTS"]
 
 
@@ -302,7 +303,10 @@ def sync_analytics_content(ctx: Ctx) -> None:
         return
     last_day = analytics_cursor.date()
     cursor = ctx.db.get_cursor(ctx.shop_id, "analytics_content")
-    start = (cursor.date() - timedelta(days=ANALYTICS_RECHECK_DAYS)) if cursor else ctx.cfg.start_date
+    # Video metrics keep being revised for about a week, so videos re-read 7 days;
+    # product detail (59 calls/day) only re-reads the usual 3 days.
+    start = (cursor.date() - timedelta(days=VIDEO_RECHECK_DAYS)) if cursor else ctx.cfg.start_date
+    detail_from = (cursor.date() - timedelta(days=ANALYTICS_RECHECK_DAYS)) if cursor else ctx.cfg.start_date
 
     for d in _dates(start, last_day + timedelta(days=1)):
         day = {"start_date_ge": d.isoformat(), "end_date_lt": (d + timedelta(days=1)).isoformat(), "currency": "LOCAL"}
@@ -327,7 +331,7 @@ def sync_analytics_content(ctx: Ctx) -> None:
             )
 
         rows = []
-        for pid in ctx.db.product_ids_for_date(ctx.shop_id, d):
+        for pid in (ctx.db.product_ids_for_date(ctx.shop_id, d) if d >= detail_from else []):
             data = ctx.client.request(
                 "GET", f"/analytics/202509/shop_products/{pid}/performance",
                 params={**day, "granularity": "ALL"},
@@ -340,9 +344,10 @@ def sync_analytics_content(ctx: Ctx) -> None:
             )
         n_products = ctx.db.upsert("analytics_product_detail_daily", rows, only_if_newer=False)
 
-        ctx.db.set_cursor(
-            ctx.shop_id, "analytics_content", datetime.combine(d, datetime.min.time(), tzinfo=timezone.utc)
-        )
+        if cursor is None or d > cursor.date():
+            ctx.db.set_cursor(
+                ctx.shop_id, "analytics_content", datetime.combine(d, datetime.min.time(), tzinfo=timezone.utc)
+            )
         log.info("  [analytics_content] %s: 영상 %d, 상품 상세 %d", d, n_videos, n_products)
 
 

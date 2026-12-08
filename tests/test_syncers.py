@@ -147,3 +147,15 @@ def test_analytics_content_videos_and_product_creators(ctx):
     assert q(ctx, "select content_type, content_id from v_product_top_contents where date='2026-11-01' and product_id='P2'") == [
         ("VIDEO", "V1")
     ]
+
+
+def test_analytics_content_rereads_7_days_of_videos_but_3_of_detail(ctx):
+    sync_analytics(ctx)
+    sync_analytics_content(ctx)
+    ctx.client.calls.clear()
+    sync_analytics_content(ctx)  # cursor 11-03: videos from 10-27 (clamped by data), detail from 10-31
+    video_days = {c[1]["start_date_ge"] for c in ctx.client.calls if c[0].endswith("shop_videos/performance")}
+    detail_days = {c[1]["start_date_ge"] for c in ctx.client.calls if "/shop_products/P" in c[0]}
+    assert min(video_days) == "2026-10-27" and max(video_days) == "2026-11-03"
+    assert detail_days == {"2026-11-01", "2026-11-02", "2026-11-03"}  # 10-31 has no products
+    assert ctx.db.get_cursor("shop1", "analytics_content").date().isoformat() == "2026-11-03"
