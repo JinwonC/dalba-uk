@@ -1,4 +1,4 @@
-"""Access/refresh token handling. Tokens are stored in tiktok.auth_tokens."""
+"""Access/refresh token handling. Tokens are stored in the auth_tokens table (D1)."""
 
 from __future__ import annotations
 
@@ -46,8 +46,23 @@ def refresh(cfg: Config, refresh_token: str) -> dict:
     )
 
 
+def _import_from_supabase(cfg: Config) -> dict | None:
+    """One-time move: read the token set saved by the old Supabase setup."""
+    if not cfg.supabase_url:
+        return None
+    import psycopg  # only needed for this migration step
+
+    with psycopg.connect(cfg.supabase_url, prepare_threshold=None) as conn:
+        row = conn.execute("SELECT data FROM tiktok.auth_tokens WHERE app_key = %s", (cfg.app_key,)).fetchone()
+    return row[0] if row else None
+
+
 def get_access_token(cfg: Config, db: Database) -> str:
     tokens = db.load_tokens(cfg.app_key)
+    if tokens is None:
+        tokens = _import_from_supabase(cfg)
+        if tokens is not None:
+            db.save_tokens(cfg.app_key, tokens)
     if tokens is None:
         raise RuntimeError("저장된 토큰이 없습니다. 먼저 `python -m tts authorize <auth_code>` 를 실행하세요.")
     if tokens["access_token_expire_in"] - time.time() < REFRESH_MARGIN_SECONDS:

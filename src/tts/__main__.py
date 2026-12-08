@@ -1,6 +1,6 @@
 """CLI: python -m tts <command>
 
-  migrate                     Supabase에 테이블/뷰 생성 (여러 번 실행해도 안전)
+  migrate                     Cloudflare D1에 테이블/뷰 생성 (여러 번 실행해도 안전)
   authorize <auth_code>       최초 1회: 인증 코드를 토큰으로 교환해 DB에 저장
   sync [종류 ...]             데이터 증분 수집. 종류를 생략하면 기본 대상(제휴 주문 제외).
                               종류: orders returns finance affiliate_orders analytics
@@ -14,7 +14,7 @@ import sys
 
 from .auth import exchange_auth_code
 from .config import Config
-from .db import Database
+from .db import D1Executor, Database
 from .sync import run_sync
 from .syncers import DEFAULT_ENTITIES
 
@@ -25,7 +25,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 1
     cfg = Config.from_env()
-    db = Database(cfg.database_url)
+    db = Database(D1Executor(cfg.cf_account_id, cfg.cf_api_token, cfg.d1_database))
     try:
         cmd = argv[0]
         if cmd == "migrate":

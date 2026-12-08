@@ -1,4 +1,4 @@
-"""Per-entity incremental syncs: TikTok Shop -> Supabase `tiktok.*`.
+"""Per-entity incremental syncs: TikTok Shop -> Cloudflare D1.
 
 Every syncer takes (ctx) and is safe to re-run: rows are upserted by id and
 each syncer re-reads a small overlap window before its saved cursor.

@@ -1,20 +1,15 @@
-"""End-to-end syncer tests with a fake TikTok client against a real Postgres.
-Skipped unless TEST_DATABASE_URL is set."""
+"""End-to-end syncer tests with a fake TikTok client against SQLite (same dialect as D1)."""
 
-import os
 from datetime import date, datetime, timezone
 
 import pytest
 
 from tts.config import Config
-from tts.db import Database
+from tts.db import Database, SqliteExecutor
 from tts.syncers import Ctx, sync_affiliate_orders, sync_analytics, sync_finance, sync_returns
 
-URL = os.environ.get("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
-
 NOW = datetime(2026, 11, 5, 12, tzinfo=timezone.utc)
-CFG = Config("k", "s", "", 90, date(2026, 11, 1))
+CFG = Config("k", "s", "acct", "tok", "db", 90, date(2026, 11, 1))
 T = int(datetime(2026, 11, 2, 9, tzinfo=timezone.utc).timestamp())
 
 
@@ -70,28 +65,26 @@ class FakeClient:
 
 @pytest.fixture
 def ctx():
-    db = Database(URL)
-    db.conn.execute("DROP SCHEMA IF EXISTS tiktok CASCADE")
+    db = Database(SqliteExecutor())
     db.migrate()
     db.migrate()
     yield Ctx(cfg=CFG, db=db, client=FakeClient(), shop_id="shop1", now=NOW)
-    db.close()
 
 
 def q(ctx, sql):
-    return ctx.db.conn.execute(sql).fetchall()
+    return [tuple(r.values()) for r in ctx.db.x.execute(sql)]
 
 
 def test_returns(ctx):
     sync_returns(ctx)
-    assert q(ctx, "select id, payload->>'order_id' from tiktok.returns_raw") == [("R1", "O1")]
+    assert q(ctx, "select id, payload->>'order_id' from returns_raw") == [("R1", "O1")]
     assert ctx.db.get_cursor("shop1", "returns") == NOW
 
 
 def test_finance_statements_and_transactions_once(ctx):
     sync_finance(ctx)
-    assert q(ctx, "select id from tiktok.finance_statements order by id") == [("S1",), ("S2",)]
-    assert q(ctx, "select id, statement_id from tiktok.finance_transactions order by id") == [
+    assert q(ctx, "select id from finance_statements order by id") == [("S1",), ("S2",)]
+    assert q(ctx, "select id, statement_id from finance_transactions order by id") == [
         ("S1-A1", "S1"), ("S1-T1", "S1"), ("S2-A1", "S2"), ("S2-T1", "S2")
     ]
     n_calls = len(ctx.client.calls)
@@ -101,17 +94,17 @@ def test_finance_statements_and_transactions_once(ctx):
 
 def test_affiliate_orders_initial_and_refresh(ctx):
     sync_affiliate_orders(ctx)
-    assert q(ctx, "select id, payload->>'status' from tiktok.affiliate_orders_raw") == [("O1", "COMPLETED")]
+    assert q(ctx, "select id, payload->>'status' from affiliate_orders_raw") == [("O1", "COMPLETED")]
     assert ctx.db.get_cursor("shop1", "affiliate_orders_refresh") == NOW
 
 
 def test_analytics_daily(ctx):
     sync_analytics(ctx)
-    assert q(ctx, "select count(*), min(date), max(date) from tiktok.analytics_shop_daily") == [
-        (4, date(2026, 11, 1), date(2026, 11, 4))
+    assert q(ctx, "select count(*), min(date), max(date) from analytics_shop_daily") == [
+        (4, "2026-11-01", "2026-11-04")
     ]
     # product/SKU only up to latest_available_date (11-03)
-    assert q(ctx, "select count(*), max(date) from tiktok.analytics_product_daily") == [(6, date(2026, 11, 3))]
-    assert q(ctx, "select id, product_id, sku_id from tiktok.analytics_sku_daily order by id limit 1") == [
+    assert q(ctx, "select count(*), max(date) from analytics_product_daily") == [(6, "2026-11-03")]
+    assert q(ctx, "select id, product_id, sku_id from analytics_sku_daily order by id limit 1") == [
         ("2026-11-01:11", "1", "11")
     ]

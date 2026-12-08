@@ -1,93 +1,183 @@
-"""Supabase (Postgres) storage: raw JSON per entity, upserted by id."""
+"""Storage on Cloudflare D1 (SQLite): raw JSON per entity, upserted by id.
+
+The SQL runs through an *executor*:
+- D1Executor   -> Cloudflare D1 HTTP API (production)
+- SqliteExecutor -> local sqlite3 (tests; D1 is SQLite, so the SQL is identical)
+"""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import json
+import re
+import sqlite3
+import time
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Any, Protocol
 
-import psycopg
-from psycopg import sql
-from psycopg.types.json import Jsonb
+import requests
 
-MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
-
+MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 BASE_COLUMNS = ["id", "shop_id", "create_time", "update_time", "payload"]
+TS_FORMAT = "%Y-%m-%d %H:%M:%S"
+# One upsert request carries rows as a single JSON parameter; keep it well under D1's 2MB value limit.
+MAX_BATCH_BYTES = 900_000
+IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+class Executor(Protocol):
+    def execute(self, sql: str, params: list[Any] | None = None) -> list[dict]: ...
+
+
+# ---- executors -----------------------------------------------------------
+
+
+class D1Executor:
+    API = "https://api.cloudflare.com/client/v4"
+
+    def __init__(self, account_id: str, api_token: str, database_name: str, location_hint: str = "weur"):
+        self.session = requests.Session()
+        self.session.headers["Authorization"] = f"Bearer {api_token}"
+        self.account_url = f"{self.API}/accounts/{account_id}/d1/database"
+        self.database_id = self._ensure_database(database_name, location_hint)
+        self.query_url = f"{self.account_url}/{self.database_id}/query"
+
+    def _call(self, method: str, url: str, **kw) -> Any:
+        for attempt in range(5):
+            resp = self.session.request(method, url, timeout=120, **kw)
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < 4:
+                time.sleep(2**attempt)
+                continue
+            body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+            if not resp.ok or not body.get("success", False):
+                raise RuntimeError(f"D1 API 오류 {resp.status_code}: {body.get('errors') or resp.text[:500]}")
+            return body["result"]
+        raise RuntimeError("unreachable")
+
+    def _ensure_database(self, name: str, location_hint: str) -> str:
+        for db in self._call("GET", self.account_url, params={"name": name}) or []:
+            if db.get("name") == name:
+                return db["uuid"]
+        created = self._call("POST", self.account_url, json={"name": name, "primary_location_hint": location_hint})
+        return created["uuid"]
+
+    def execute(self, sql: str, params: list[Any] | None = None) -> list[dict]:
+        result = self._call("POST", self.query_url, json={"sql": sql, "params": params or []})
+        return result[0].get("results") or [] if result else []
+
+
+class SqliteExecutor:
+    def __init__(self, path: str = ":memory:"):
+        self.conn = sqlite3.connect(path, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+
+    def execute(self, sql: str, params: list[Any] | None = None) -> list[dict]:
+        return [dict(r) for r in self.conn.execute(sql, params or [])]
+
+
+# ---- database ------------------------------------------------------------
+
+
+def fmt(v: Any) -> Any:
+    if isinstance(v, datetime):
+        return v.astimezone(timezone.utc).strftime(TS_FORMAT)
+    if isinstance(v, date):
+        return v.isoformat()
+    return v
+
+
+def parse_ts(s: str | None) -> datetime | None:
+    return datetime.strptime(s, TS_FORMAT).replace(tzinfo=timezone.utc) if s else None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime(TS_FORMAT)
 
 
 class Database:
-    def __init__(self, url: str):
-        # prepare_threshold=None: Supabase 풀러(pgbouncer)와 호환되도록 prepared statement 비활성화
-        self.conn = psycopg.connect(url, autocommit=True, prepare_threshold=None)
+    def __init__(self, executor: Executor):
+        self.x = executor
 
     def close(self) -> None:
-        self.conn.close()
+        pass
 
     def migrate(self) -> None:
         for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-            self.conn.execute(path.read_text())
+            text = re.sub(r"--[^\n]*", "", path.read_text())
+            for stmt in (s.strip() for s in text.split(";")):
+                if stmt:
+                    self.x.execute(stmt)
 
     # ---- tokens ----------------------------------------------------------
 
     def load_tokens(self, app_key: str) -> dict | None:
-        row = self.conn.execute("SELECT data FROM tiktok.auth_tokens WHERE app_key = %s", (app_key,)).fetchone()
-        return row[0] if row else None
+        rows = self.x.execute("SELECT data FROM auth_tokens WHERE app_key = ?", [app_key])
+        return json.loads(rows[0]["data"]) if rows else None
 
     def save_tokens(self, app_key: str, tokens: dict) -> None:
-        self.conn.execute(
+        self.x.execute(
             """
-            INSERT INTO tiktok.auth_tokens (app_key, data, updated_at) VALUES (%s, %s, now())
-            ON CONFLICT (app_key) DO UPDATE SET data = excluded.data, updated_at = now()
+            INSERT INTO auth_tokens (app_key, data, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT (app_key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
             """,
-            (app_key, Jsonb(tokens)),
+            [app_key, json.dumps(tokens), _now()],
         )
 
     # ---- sync cursor -----------------------------------------------------
 
     def get_cursor(self, shop_id: str, entity: str) -> datetime | None:
-        row = self.conn.execute(
-            "SELECT cursor_ts FROM tiktok.sync_state WHERE shop_id = %s AND entity = %s", (shop_id, entity)
-        ).fetchone()
-        return row[0] if row else None
+        rows = self.x.execute(
+            "SELECT cursor_ts FROM sync_state WHERE shop_id = ? AND entity = ?", [shop_id, entity]
+        )
+        return parse_ts(rows[0]["cursor_ts"]) if rows else None
 
     def set_cursor(self, shop_id: str, entity: str, cursor: datetime) -> None:
-        self.conn.execute(
+        self.x.execute(
             """
-            INSERT INTO tiktok.sync_state (shop_id, entity, cursor_ts, updated_at) VALUES (%s, %s, %s, now())
-            ON CONFLICT (shop_id, entity) DO UPDATE SET cursor_ts = excluded.cursor_ts, updated_at = now()
+            INSERT INTO sync_state (shop_id, entity, cursor_ts, updated_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT (shop_id, entity) DO UPDATE SET cursor_ts = excluded.cursor_ts, updated_at = excluded.updated_at
             """,
-            (shop_id, entity, cursor),
+            [shop_id, entity, fmt(cursor), _now()],
         )
 
     # ---- upsert ----------------------------------------------------------
 
     def upsert(self, table: str, rows: list[dict], only_if_newer: bool = True) -> int:
-        """Upsert rows into tiktok.<table> by id.
+        """Upsert rows into <table> by id.
 
-        Each row needs the BASE_COLUMNS (payload as a dict); any extra keys are
-        written to same-named columns. With only_if_newer, an existing row is
-        kept when the incoming update_time is older (stale page / overlap).
+        Each row needs the BASE_COLUMNS (payload as a dict); extra keys go to
+        same-named columns. With only_if_newer, an existing row is kept when the
+        incoming update_time is older. Rows are sent as one JSON parameter per
+        request (json_each), so a whole batch is a single D1 call.
         """
         if not rows:
             return 0
         cols = BASE_COLUMNS + sorted(k for k in rows[0] if k not in BASE_COLUMNS)
-        tbl = sql.Identifier("tiktok", table)
-        updates = [sql.SQL("{c} = excluded.{c}").format(c=sql.Identifier(c)) for c in cols if c != "id"]
-        updates.append(sql.SQL("ingested_at = now()"))
-        cond = sql.SQL("")
-        if only_if_newer:
-            cond = sql.SQL(" WHERE {t}.update_time IS NULL OR excluded.update_time >= {t}.update_time").format(t=tbl)
-        query = sql.SQL(
-            "INSERT INTO {t} ({cols}, ingested_at) VALUES ({vals}, now()) ON CONFLICT (id) DO UPDATE SET {upd}{cond}"
-        ).format(
-            t=tbl,
-            cols=sql.SQL(", ").join(map(sql.Identifier, cols)),
-            vals=sql.SQL(", ").join(sql.Placeholder() * len(cols)),
-            upd=sql.SQL(", ").join(updates),
-            cond=cond,
+        for name in [table, *cols]:
+            if not IDENT.match(name):
+                raise ValueError(f"invalid identifier {name!r}")
+        select = ", ".join(f"json_extract(value, '$.{c}')" for c in cols)
+        updates = ", ".join(f"{c} = excluded.{c}" for c in cols if c != "id")
+        cond = f" WHERE {table}.update_time IS NULL OR excluded.update_time >= {table}.update_time" if only_if_newer else ""
+        sql = (
+            f"INSERT INTO {table} ({', '.join(cols)}, ingested_at) "
+            f"SELECT {select}, ? FROM json_each(?) WHERE true "
+            f"ON CONFLICT (id) DO UPDATE SET {updates}, ingested_at = excluded.ingested_at{cond}"
         )
-        values = [tuple(Jsonb(r[c]) if c == "payload" else r.get(c) for c in cols) for r in rows]
-        with self.conn.transaction(), self.conn.cursor() as cur:
-            cur.executemany(query, values)
+        now = _now()
+        batch: list[str] = []
+        size = 0
+        for r in rows:
+            item = json.dumps(
+                {c: (json.dumps(r[c], ensure_ascii=False) if c == "payload" else fmt(r.get(c))) for c in cols},
+                ensure_ascii=False,
+            )
+            if batch and size + len(item) > MAX_BATCH_BYTES:
+                self.x.execute(sql, [now, "[" + ",".join(batch) + "]"])
+                batch, size = [], 0
+            batch.append(item)
+            size += len(item) + 1
+        self.x.execute(sql, [now, "[" + ",".join(batch) + "]"])
         return len(rows)
 
     def upsert_raw(self, table: str, shop_id: str, records: list[dict]) -> int:
@@ -109,17 +199,14 @@ class Database:
     # ---- finance helpers -------------------------------------------------
 
     def statements_missing_transactions(self, shop_id: str) -> list[str]:
-        rows = self.conn.execute(
-            """
-            SELECT id FROM tiktok.finance_statements
-            WHERE shop_id = %s AND txn_synced_at IS NULL ORDER BY create_time
-            """,
-            (shop_id,),
-        ).fetchall()
-        return [r[0] for r in rows]
+        rows = self.x.execute(
+            "SELECT id FROM finance_statements WHERE shop_id = ? AND txn_synced_at IS NULL ORDER BY create_time",
+            [shop_id],
+        )
+        return [r["id"] for r in rows]
 
     def mark_transactions_synced(self, statement_id: str) -> None:
-        self.conn.execute("UPDATE tiktok.finance_statements SET txn_synced_at = now() WHERE id = %s", (statement_id,))
+        self.x.execute("UPDATE finance_statements SET txn_synced_at = ? WHERE id = ?", [_now(), statement_id])
 
 
 def ts(epoch: int | str | None) -> datetime | None:

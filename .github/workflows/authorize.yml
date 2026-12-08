@@ -21,6 +21,9 @@ jobs:
           PYTHONPATH: src
           TTS_APP_KEY: ${{ secrets.TTS_APP_KEY }}
           TTS_APP_SECRET: ${{ secrets.TTS_APP_SECRET }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          # (이전용) Supabase에 저장된 TikTok 토큰을 D1로 한 번 옮길 때만 사용. 이전 후 삭제해도 됨
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           AUTH_CODE: ${{ inputs.auth_code }}
