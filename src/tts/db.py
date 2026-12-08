@@ -8,6 +8,7 @@ The SQL runs through an *executor*:
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -16,6 +17,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import requests
+
+log = logging.getLogger(__name__)
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 BASE_COLUMNS = ["id", "shop_id", "create_time", "update_time", "payload"]
@@ -44,7 +47,21 @@ class D1Executor:
         except RuntimeError as e:
             if " 401" in str(e) or " 403" in str(e):
                 raise RuntimeError(f"{e}\nCloudflare 인증 진단:\n{self.diagnose()}") from e
-            raise
+            if " 404" not in str(e):
+                raise
+            # CF_ACCOUNT_ID is wrong: use the account this token can see, if there is exactly one.
+            accounts = self._call("GET", f"{self.API}/accounts") or []
+            listing = ", ".join(f"{a.get('name')} ({a.get('id')})" for a in accounts) or "없음"
+            if len(accounts) != 1:
+                raise RuntimeError(
+                    f"{e}\nCF_ACCOUNT_ID 값이 올바르지 않습니다. 이 토큰으로 접근 가능한 계정: {listing}"
+                ) from e
+            log.warning(
+                "CF_ACCOUNT_ID 값이 올바르지 않아 토큰의 계정 %s 를 사용합니다. GitHub Secret CF_ACCOUNT_ID 를 이 값으로 고쳐 주세요.",
+                listing,
+            )
+            self.account_url = f"{self.API}/accounts/{accounts[0]['id']}/d1/database"
+            self.database_id = self._ensure_database(database_name, location_hint)
         self.query_url = f"{self.account_url}/{self.database_id}/query"
 
     def _call(self, method: str, url: str, **kw) -> Any:

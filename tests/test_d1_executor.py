@@ -60,3 +60,19 @@ def test_errors_are_raised_with_message(calls):
     x.execute("SELECT 1")
     with pytest.raises(RuntimeError, match="syntax error"):
         x.execute("boom")
+
+
+def test_wrong_account_id_falls_back_to_the_tokens_only_account(monkeypatch):
+    def request(self, method, url, timeout=None, params=None, json=None):
+        if "/accounts/bad/" in url:
+            return FakeResp(404, {"success": False, "errors": [{"code": 7003, "message": "Could not route"}]})
+        if url.endswith("/client/v4/accounts"):
+            return FakeResp(200, {"success": True, "result": [{"id": "good", "name": "dalba"}]})
+        if url.endswith("/accounts/good/d1/database") and method == "GET":
+            return FakeResp(200, {"success": True, "result": [{"name": "tiktok-shop-uk", "uuid": "db-9"}]})
+        raise AssertionError(url)
+
+    monkeypatch.setattr("requests.Session.request", request)
+    x = D1Executor("bad", "tok", "tiktok-shop-uk")
+    assert x.database_id == "db-9"
+    assert x.query_url.endswith("/accounts/good/d1/database/db-9/query")
